@@ -1,6 +1,6 @@
 # GitHub Organization Statistics
 
-A Rust CLI tool to query GitHub organizations and retrieve comprehensive statistics including repository counts, contributors, commits, and code changes over a specified time period.
+A Rust CLI tool to query local git repos and retrieve comprehensive statistics including repository counts, contributors, commits, and code changes over a specified time period.
 
 ## Installation
 
