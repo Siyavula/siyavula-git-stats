@@ -50,8 +50,12 @@ pub struct PeriodStats {
     /// People with no commits in any analysed repo before this period.
     pub new_contributors: u64,
     pub active_repos: u64,
-    /// Release commits (chore(release): ...), which are otherwise left out as automation.
-    pub releases: u64,
+    /// Production releases: the deploy repo's own release commits (a run of its release action,
+    /// which ships what is pinned in k8s/prod).
+    pub prod_releases: u64,
+    /// App releases: release commits in the other repos, cut by semantic-release on merge to main.
+    /// Their copies in the deploy repo (one-line pins in k8s/prod) are not counted again.
+    pub app_releases: u64,
     pub automated_commits_skipped: u64,
 
     pub active_days: u64,
@@ -129,6 +133,8 @@ pub struct Rules {
     pub bulk_lines: u64,
     /// So is a commit changing more files than this.
     pub bulk_files: usize,
+    /// The repo whose own release commits are production releases.
+    pub prod_repo: String,
 }
 
 pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, rules: &Rules) -> PeriodStats {
@@ -165,7 +171,12 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, r
 
         for c in log.commits.iter().filter(|c| period.contains(c.time.with_timezone(&Utc))) {
             if c.subject.trim_start().to_lowercase().starts_with("chore(release)") {
-                s.releases += 1;
+                if !repo_name.eq_ignore_ascii_case(&rules.prod_repo) {
+                    s.app_releases += 1;
+                } else if c.files.iter().any(|f| f.path == "package.json" || f.path == "CHANGELOG.md") {
+                    // The deploy repo's own release bumps its version; an app's pin only touches k8s/prod.
+                    s.prod_releases += 1;
+                }
             }
             if c.is_bot() {
                 s.automated_commits_skipped += 1;
@@ -361,7 +372,15 @@ mod tests {
             earlier_authors: vec![],
             shallow_since: None,
         };
-        let repos = vec![("portal".to_string(), log)];
+        let deploy = RepoLog {
+            commits: vec![
+                commit("Jane", "j@x.org", "2026-01-20T09:00:00Z", "chore(release): 7.1.0 [skip ci]", &[("CHANGELOG.md", 8, 0), ("package.json", 1, 1)]),
+                commit("Jane", "j@x.org", "2026-01-20T10:00:00Z", "chore(release): 3.2.0 [skip ci]", &[("k8s/prod/kustomization.yaml", 1, 1)]),
+            ],
+            earlier_authors: vec![],
+            shallow_since: None,
+        };
+        let repos = vec![("portal".to_string(), log), ("deploy".to_string(), deploy)];
         let mut ids = Identities::default();
         for c in &repos[0].1.commits {
             ids.add(&c.name, &c.email);
@@ -371,7 +390,7 @@ mod tests {
             start: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
         };
-        let s = compute(&period, &repos, &ids, &Rules { generated: vec![], bulk_lines: 100, bulk_files: 1000 });
+        let s = compute(&period, &repos, &ids, &Rules { generated: vec![], bulk_lines: 100, bulk_files: 1000, prod_repo: "deploy".into() });
         assert_eq!(s.commits, 6);
         assert_eq!(s.bulk_commits.len(), 2);
         assert_eq!(s.bulk_lines_skipped, 1000);
@@ -380,8 +399,8 @@ mod tests {
         assert_eq!(s.generated_lines_skipped, 900);
         assert_eq!(s.contributors, 2);
         assert_eq!(s.new_contributors, 1);
-        assert_eq!(s.releases, 1);
-        assert_eq!(s.automated_commits_skipped, 1);
+        assert_eq!((s.prod_releases, s.app_releases), (1, 1));
+        assert_eq!(s.automated_commits_skipped, 3);
         assert_eq!(s.active_days, 4);
         assert_eq!(s.longest_streak_days, 2);
         assert_eq!(s.monthly.len(), 2);

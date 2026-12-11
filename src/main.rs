@@ -65,6 +65,10 @@ struct Args {
     #[arg(long, default_value_t = 1_000)]
     bulk_files: usize,
 
+    /// The repo whose own release commits are production releases (other repos' release commits are app releases)
+    #[arg(long, default_value = "deploy")]
+    prod_repo: String,
+
     /// Run `git fetch origin` in each clone first, so origin/main is current
     #[arg(long)]
     fetch: bool,
@@ -208,7 +212,7 @@ fn main() -> Result<()> {
         }
     }
 
-    let rules = Rules { generated: args.generated.clone(), bulk_lines: args.bulk_lines, bulk_files: args.bulk_files };
+    let rules = Rules { generated: args.generated.clone(), bulk_lines: args.bulk_lines, bulk_files: args.bulk_files, prod_repo: args.prod_repo.clone() };
     let cur = stats::compute(&current, &logs, &ids, &rules);
     let prev = stats::compute(&previous, &logs, &ids, &rules);
     report::print(&cur, &prev, &repos, &skipped);

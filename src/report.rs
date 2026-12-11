@@ -51,7 +51,8 @@ pub fn print(cur: &PeriodStats, prev: &PeriodStats, repos: &[Repo], skipped: &[S
     count("Contributors", cur.contributors, prev.contributors);
     count("New contributors", cur.new_contributors, prev.new_contributors);
     count("Active repos", cur.active_repos, prev.active_repos);
-    count("Releases", cur.releases, prev.releases);
+    count("Prod releases", cur.prod_releases, prev.prod_releases);
+    count("App releases", cur.app_releases, prev.app_releases);
     count("Days with commits", cur.active_days, prev.active_days);
     count("Longest daily streak", cur.longest_streak_days, prev.longest_streak_days);
     count("Avg lines per commit", cur.avg_lines_per_commit, prev.avg_lines_per_commit);

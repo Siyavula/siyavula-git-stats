@@ -25,7 +25,9 @@ Other options: `--since/--until` for a custom period, `--include`/`--exclude` wi
   `--include` to count them.
 - **Commits:** merges are left out. So are bots (dependabot, semantic-release, GitHub Actions) and CI commits
   (`[skip ci]`, image bumps, "Merge <sha> into <sha> [repo]" syncs), plus commits tagged `[repo <sha>]` that copy
-  a commit from another repo. Release commits are counted separately as releases.
+  a commit from another repo. Release commits are counted separately, as **prod releases** (the deploy repo's own
+  release commits, one per run of its release action) and **app releases** (release commits in every other repo,
+  one per merge to main). The pins each app release writes into deploy's `k8s/prod` are not counted again.
 - **Dates:** author dates, so rebases don't move work between years. Weekday, hour and after-hours numbers use
   the author's own time zone.
 - **Lines:** lock files, minified files, source maps, snapshots and vendored folders (`vendor/`, `node_modules/`,
