@@ -17,8 +17,9 @@ use identity::Identities;
 use stats::{Period, PeriodStats, Rules};
 
 /// Repos left out unless named in --include: monassis-templates (template content published
-/// by the CMS, "Pushed template #N to live."), siyavula.research and screenshot_diff (screenshot uploads).
-const EXCLUDED_BY_DEFAULT: &[&str] = &["monassis-templates", "siyavula.research", "screenshot_diff"];
+/// by the CMS, "Pushed template #N to live."), siyavula.research, screenshot_diff (screenshot uploads) and
+/// siyavula.models (deprecated and moved into siyavula.portal; its only local clone is a stale shallow copy).
+const EXCLUDED_BY_DEFAULT: &[&str] = &["monassis-templates", "siyavula.research", "screenshot_diff", "siyavula.models"];
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Year-in-review numbers for every git repo under a folder")]
@@ -47,7 +48,7 @@ struct Args {
     #[arg(short, long, value_delimiter = ',')]
     include: Vec<String>,
 
-    /// Leave out these repos (GitHub names, comma-separated). monassis-templates, siyavula.research and screenshot_diff are always left out unless --include names them
+    /// Leave out these repos (GitHub names, comma-separated). monassis-templates, siyavula.research, screenshot_diff and siyavula.models are always left out unless --include names them
     #[arg(short = 'x', long, value_delimiter = ',')]
     exclude: Vec<String>,
 
