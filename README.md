@@ -20,6 +20,8 @@ Other options: `--since/--until` for a custom period, `--include`/`--exclude` wi
 - **Repos:** every git clone under `--path`, nested ones included, whose origin is in the `Siyavula` GitHub org.
   A repo cloned in several places is counted once. Each is read from its default branch (`main` or `master`),
   using whichever local or `origin/` copy is newest. Without `--fetch`, that's only as current as your last fetch.
+  `monassis-templates` (CMS template publishes, not code) and `siyavula.research` are left out; name them in
+  `--include` to count them.
 - **Commits:** merges are left out. So are bots (dependabot, semantic-release, GitHub Actions) and CI commits
   (`[skip ci]`, image bumps, "Merge <sha> into <sha> [repo]" syncs), plus commits tagged `[repo <sha>]` that copy
   a commit from another repo. Release commits are counted separately as releases.

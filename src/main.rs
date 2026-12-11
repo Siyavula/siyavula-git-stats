@@ -16,6 +16,10 @@ use git::RepoLog;
 use identity::Identities;
 use stats::{Period, PeriodStats};
 
+/// Repos left out unless named in --include: monassis-templates (template content published
+/// by the CMS, "Pushed template #N to live.") and siyavula.research.
+const EXCLUDED_BY_DEFAULT: &[&str] = &["monassis-templates", "siyavula.research"];
+
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Year-in-review numbers for every git repo under a folder")]
 struct Args {
@@ -43,7 +47,7 @@ struct Args {
     #[arg(short, long, value_delimiter = ',')]
     include: Vec<String>,
 
-    /// Leave out these repos (GitHub names, comma-separated)
+    /// Leave out these repos (GitHub names, comma-separated). monassis-templates and siyavula.research are always left out unless --include names them
     #[arg(short = 'x', long, value_delimiter = ',')]
     exclude: Vec<String>,
 
@@ -135,7 +139,8 @@ fn main() -> Result<()> {
     if !args.include.is_empty() {
         repos.retain(|r| matches(&args.include, r));
     }
-    repos.retain(|r| !matches(&args.exclude, r));
+    let default_excluded: Vec<String> = EXCLUDED_BY_DEFAULT.iter().map(|s| s.to_string()).collect();
+    repos.retain(|r| !matches(&args.exclude, r) && (matches(&args.include, r) || !matches(&default_excluded, r)));
     if repos.is_empty() {
         bail!("no repos to analyse");
     }
