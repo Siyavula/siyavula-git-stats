@@ -10,6 +10,9 @@ use crate::filters::is_bot;
 /// Runs `git -C dir <args>` and returns its trimmed stdout.
 pub fn git_out(dir: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
+        // Fail rather than wait for a password or passphrase nobody will type.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or_else(|_| "ssh -o BatchMode=yes".into()))
         .arg("-C")
         .arg(dir)
         .args(args)

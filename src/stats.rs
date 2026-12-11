@@ -188,7 +188,9 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, r
                 additions: add,
                 deletions: del,
             };
-            if add > rules.bulk_lines || written.len() > rules.bulk_files {
+            // Reverting a bulk commit is bulk too, so the two cancel out instead of skewing removed lines.
+            let is_revert = c.subject.trim_start().starts_with("Revert \"");
+            if add > rules.bulk_lines || written.len() > rules.bulk_files || (is_revert && del > rules.bulk_lines) {
                 s.bulk_lines_skipped += add + del;
                 s.bulk_commits.push(row);
                 (add, del) = (0, 0);
@@ -339,6 +341,8 @@ mod tests {
                 commit("Old Timer", "old@x.org", "2026-01-06T21:00:00+02:00", "fix: b", &[("a.py", 1, 1)]),
                 commit("New Person", "new@x.org", "2026-01-10T09:00:00Z", "docs: c", &[("README.md", 3, 0)]),
                 commit("New Person", "new@x.org", "2026-01-12T09:00:00Z", "feat: import", &[("data.py", 500, 0)]),
+                commit("New Person", "new@x.org", "2026-01-12T10:00:00Z", "Revert \"feat: import\"", &[("data.py", 0, 500)]),
+                commit("New Person", "new@x.org", "2026-01-12T11:00:00Z", "chore: remove old module", &[("old.py", 0, 300)]),
                 commit("Jane", "j@x.org", "2026-01-11T09:00:00Z", "chore(release): 1.0.0 [skip ci]", &[("CHANGELOG.md", 50, 0)]),
             ],
             earlier_authors: vec![],
@@ -355,11 +359,11 @@ mod tests {
             end: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
         };
         let s = compute(&period, &repos, &ids, &Rules { generated: vec![], bulk_lines: 100, bulk_files: 1000 });
-        assert_eq!(s.commits, 4);
-        assert_eq!(s.bulk_commits.len(), 1);
-        assert_eq!(s.bulk_lines_skipped, 500);
-        assert_eq!(s.median_lines_per_commit, 3);
-        assert_eq!((s.additions, s.deletions), (14, 3));
+        assert_eq!(s.commits, 6);
+        assert_eq!(s.bulk_commits.len(), 2);
+        assert_eq!(s.bulk_lines_skipped, 1000);
+        assert_eq!((s.additions, s.deletions), (14, 303));
+        assert_eq!(s.median_lines_per_commit, 12);
         assert_eq!(s.generated_lines_skipped, 900);
         assert_eq!(s.contributors, 2);
         assert_eq!(s.new_contributors, 1);
@@ -369,11 +373,12 @@ mod tests {
         assert_eq!(s.longest_streak_days, 2);
         assert_eq!(s.monthly.len(), 2);
         assert_eq!(s.monthly[1].commits, 0);
-        assert_eq!(s.weekend_pct, 25.0); // 2026-01-10 is a Saturday
-        assert_eq!(s.after_hours_pct, 25.0);
+        assert_eq!(s.weekend_pct, 16.7); // 2026-01-10 is a Saturday
+        assert_eq!(s.after_hours_pct, 16.7);
         assert_eq!(s.top_files[0].path, "a.py");
         assert_eq!(s.top_files[0].changes, 2);
-        assert_eq!(s.biggest_commits[0].subject, "feat: a");
+        assert_eq!(s.biggest_commits[0].subject, "chore: remove old module");
         assert_eq!(s.commit_types["feat"], 2);
+        assert_eq!(s.commit_types["revert"], 1);
     }
 }

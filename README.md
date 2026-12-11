@@ -20,8 +20,8 @@ Other options: `--since/--until` for a custom period, `--include`/`--exclude` wi
 - **Repos:** every git clone under `--path`, nested ones included, whose origin is in the `Siyavula` GitHub org.
   A repo cloned in several places is counted once. Each is read from its default branch (`main` or `master`),
   using whichever local or `origin/` copy is newest. Without `--fetch`, that's only as current as your last fetch.
-  `monassis-templates` (CMS template publishes, not code) and `siyavula.research` are left out; name them in
-  `--include` to count them.
+  `monassis-templates` (CMS template publishes, not code), `siyavula.research` and `screenshot_diff` (screenshot
+  uploads) are left out; name them in `--include` to count them.
 - **Commits:** merges are left out. So are bots (dependabot, semantic-release, GitHub Actions) and CI commits
   (`[skip ci]`, image bumps, "Merge <sha> into <sha> [repo]" syncs), plus commits tagged `[repo <sha>]` that copy
   a commit from another repo. Release commits are counted separately as releases.
@@ -30,7 +30,7 @@ Other options: `--since/--until` for a custom period, `--include`/`--exclude` wi
 - **Lines:** lock files, minified files, source maps, snapshots and vendored folders (`vendor/`, `node_modules/`,
   `dist/`, `dbt_packages/`) are left out of added/removed lines, as are images and fonts. So are bulk commits
   (adding over 20,000 lines or changing over 1,000 files: imports, generated icon sets); those still count as
-  commits. Everything left out is reported.
+  commits. A revert of a bulk commit is bulk too, so the pair cancels out. Everything left out is reported.
 - **Shallow clones:** a shallow clone's cut-off commit would show the whole repo as added, so it is skipped. If the
   clone has no history before the period, the report warns: run `git fetch --unshallow` there.
 - **People:** one person can commit under several names and emails. Their commits are joined if they share an

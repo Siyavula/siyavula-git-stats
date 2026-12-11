@@ -17,8 +17,8 @@ use identity::Identities;
 use stats::{Period, PeriodStats, Rules};
 
 /// Repos left out unless named in --include: monassis-templates (template content published
-/// by the CMS, "Pushed template #N to live.") and siyavula.research.
-const EXCLUDED_BY_DEFAULT: &[&str] = &["monassis-templates", "siyavula.research"];
+/// by the CMS, "Pushed template #N to live."), siyavula.research and screenshot_diff (screenshot uploads).
+const EXCLUDED_BY_DEFAULT: &[&str] = &["monassis-templates", "siyavula.research", "screenshot_diff"];
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "Year-in-review numbers for every git repo under a folder")]
@@ -47,7 +47,7 @@ struct Args {
     #[arg(short, long, value_delimiter = ',')]
     include: Vec<String>,
 
-    /// Leave out these repos (GitHub names, comma-separated). monassis-templates and siyavula.research are always left out unless --include names them
+    /// Leave out these repos (GitHub names, comma-separated). monassis-templates, siyavula.research and screenshot_diff are always left out unless --include names them
     #[arg(short = 'x', long, value_delimiter = ',')]
     exclude: Vec<String>,
 
@@ -124,33 +124,36 @@ fn main() -> Result<()> {
 
     eprintln!("Looking for git clones under {}…", args.path.display());
     let clones = discover::find_clones(&args.path);
-    if args.fetch {
-        eprintln!("Fetching origin in {} clones…", clones.len());
-        std::thread::scope(|s| {
-            for dir in &clones {
-                s.spawn(move || {
-                    if let Err(e) = git::git_out(dir, &["fetch", "--quiet", "origin"]) {
-                        eprintln!("  fetch failed in {}: {e}", dir.display());
-                    }
-                });
-            }
-        });
-    }
-    let (mut repos, skipped) = discover::group_repos(&clones, &args.org)?;
-
-    let matches = |list: &[String], r: &Repo| list.iter().any(|n| n.eq_ignore_ascii_case(&r.name) || n.eq_ignore_ascii_case(&r.full_name));
+    let (repos, skipped) = discover::group_repos(&clones, &args.org)?;
     for name in &args.include {
         if !repos.iter().any(|r| matches(std::slice::from_ref(name), r)) {
             eprintln!("Warning: --include {name}: no such repo found");
         }
     }
-    if !args.include.is_empty() {
-        repos.retain(|r| matches(&args.include, r));
-    }
-    let default_excluded: Vec<String> = EXCLUDED_BY_DEFAULT.iter().map(|s| s.to_string()).collect();
-    repos.retain(|r| !matches(&args.exclude, r) && (matches(&args.include, r) || !matches(&default_excluded, r)));
+    let mut repos = select(repos, &args);
     if repos.is_empty() {
         bail!("no repos to analyse");
+    }
+
+    if args.fetch {
+        // Fetch every clone of the chosen repos, then choose clone and branch again with the new refs.
+        let clones: Vec<PathBuf> = repos.iter().flat_map(|r| r.clones.clone()).collect();
+        eprintln!("Fetching origin in {} clones…", clones.len());
+        let failed = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|s| {
+            for dir in &clones {
+                let failed = &failed;
+                s.spawn(move || {
+                    if let Err(e) = git::git_out(dir, &["fetch", "--quiet", "origin"]) {
+                        failed.lock().unwrap().push(format!("  fetch failed in {}: {e:#}", dir.display()));
+                    }
+                });
+            }
+        });
+        for line in failed.into_inner().unwrap() {
+            eprintln!("{line}");
+        }
+        repos = select(discover::group_repos(&clones, &args.org)?.0, &args);
     }
 
     if args.list_repos {
@@ -227,6 +230,21 @@ fn main() -> Result<()> {
         eprintln!("\nWrote {}", path.display());
     }
     Ok(())
+}
+
+fn matches(names: &[String], r: &Repo) -> bool {
+    names.iter().any(|n| n.eq_ignore_ascii_case(&r.name) || n.eq_ignore_ascii_case(&r.full_name))
+}
+
+/// Applies --include, --exclude and the default exclusions.
+fn select(mut repos: Vec<Repo>, args: &Args) -> Vec<Repo> {
+    let default_excluded: Vec<String> = EXCLUDED_BY_DEFAULT.iter().map(|s| s.to_string()).collect();
+    repos.retain(|r| {
+        (args.include.is_empty() || matches(&args.include, r))
+            && !matches(&args.exclude, r)
+            && (matches(&args.include, r) || !matches(&default_excluded, r))
+    });
+    repos
 }
 
 #[cfg(test)]
