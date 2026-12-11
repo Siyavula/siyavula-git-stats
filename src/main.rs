@@ -2,6 +2,7 @@ mod discover;
 mod filters;
 mod git;
 mod identity;
+mod people;
 mod report;
 mod stats;
 
@@ -71,6 +72,10 @@ struct Args {
     /// Also write every number to this JSON file
     #[arg(long)]
     json: Option<PathBuf>,
+
+    /// Also print numbers per person (terminal only, never written to --json)
+    #[arg(long)]
+    people: bool,
 
     /// List the repos that would be analysed and stop
     #[arg(long)]
@@ -207,6 +212,9 @@ fn main() -> Result<()> {
     let cur = stats::compute(&current, &logs, &ids, &rules);
     let prev = stats::compute(&previous, &logs, &ids, &rules);
     report::print(&cur, &prev, &repos, &skipped);
+    if args.people {
+        report::print_people(&people::compute(&current, &previous, &logs, &ids, &rules), &cur.label, &prev.label);
+    }
     for (name, log) in &logs {
         if let (Some(since), Some(r)) = (log.shallow_since, repos.iter().find(|r| &r.name == name)) {
             eprintln!(

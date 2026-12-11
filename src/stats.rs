@@ -7,7 +7,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::filters::{commit_type, is_generated};
-use crate::git::RepoLog;
+use crate::git::{Commit, RepoLog};
 use crate::identity::Identities;
 
 #[derive(Debug, Clone)]
@@ -19,7 +19,7 @@ pub struct Period {
 }
 
 impl Period {
-    fn contains(&self, t: DateTime<Utc>) -> bool {
+    pub fn contains(&self, t: DateTime<Utc>) -> bool {
         self.start <= t && t < self.end
     }
 }
@@ -119,7 +119,7 @@ pub struct CommitRow {
     pub deletions: u64,
 }
 
-const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+pub const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TOP_N: usize = 10;
 
 pub struct Rules {
@@ -188,9 +188,7 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, r
                 additions: add,
                 deletions: del,
             };
-            // Reverting a bulk commit is bulk too, so the two cancel out instead of skewing removed lines.
-            let is_revert = c.subject.trim_start().starts_with("Revert \"");
-            if add > rules.bulk_lines || written.len() > rules.bulk_files || (is_revert && del > rules.bulk_lines) {
+            if is_bulk(c, add, del, written.len(), rules) {
                 s.bulk_lines_skipped += add + del;
                 s.bulk_commits.push(row);
                 (add, del) = (0, 0);
@@ -278,15 +276,30 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, r
     s
 }
 
+/// A bulk import or dump: counted as a commit, not as lines. Reverting a bulk commit is bulk too,
+/// so the two cancel out instead of skewing removed lines.
+fn is_bulk(c: &Commit, additions: u64, deletions: u64, files: usize, rules: &Rules) -> bool {
+    let is_revert = c.subject.trim_start().starts_with("Revert \"");
+    additions > rules.bulk_lines || files > rules.bulk_files || (is_revert && deletions > rules.bulk_lines)
+}
+
+/// The (added, removed) lines a commit counts for: written files only, and nothing for a bulk commit.
+pub fn counted_lines(c: &Commit, rules: &Rules) -> (u64, u64) {
+    let written: Vec<_> = c.files.iter().filter(|f| !f.binary && !is_generated(&f.path, &rules.generated)).collect();
+    let add = written.iter().map(|f| f.additions).sum();
+    let del = written.iter().map(|f| f.deletions).sum();
+    if is_bulk(c, add, del, written.len(), rules) { (0, 0) } else { (add, del) }
+}
+
 fn sort_files(files: &mut [FileRow]) {
     files.sort_by(|a, b| b.changes.cmp(&a.changes).then((b.additions + b.deletions).cmp(&(a.additions + a.deletions))).then_with(|| a.path.cmp(&b.path)));
 }
 
-fn pct(part: u64, whole: u64) -> f64 {
+pub fn pct(part: u64, whole: u64) -> f64 {
     (1000.0 * part as f64 / whole as f64).round() / 10.0
 }
 
-fn argmax(values: &[u64]) -> usize {
+pub fn argmax(values: &[u64]) -> usize {
     values.iter().enumerate().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(&a.0))).map_or(0, |(i, _)| i)
 }
 
@@ -302,7 +315,7 @@ fn month_range(period: &Period) -> Vec<String> {
     months
 }
 
-fn longest_streak(sorted_days: impl Iterator<Item = NaiveDate>) -> u64 {
+pub fn longest_streak(sorted_days: impl Iterator<Item = NaiveDate>) -> u64 {
     let (mut best, mut current, mut prev): (u64, u64, Option<NaiveDate>) = (0, 0, None);
     for day in sorted_days {
         current = match prev {
@@ -318,7 +331,7 @@ fn longest_streak(sorted_days: impl Iterator<Item = NaiveDate>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::{Commit, FileChange};
+    use crate::git::FileChange;
     use chrono::{DateTime, TimeZone};
 
     fn commit(name: &str, email: &str, time: &str, subject: &str, files: &[(&str, u64, u64)]) -> Commit {

@@ -1,6 +1,7 @@
 //! The terminal report.
 
 use crate::discover::{Repo, Skipped};
+use crate::people::Person;
 use crate::stats::PeriodStats;
 
 pub fn num(n: impl Into<i128>) -> String {
@@ -130,6 +131,31 @@ pub fn print(cur: &PeriodStats, prev: &PeriodStats, repos: &[Repo], skipped: &[S
     }
 
     print_repos(repos, skipped);
+}
+
+pub fn print_people(people: &[Person], cur: &str, prev: &str) {
+    heading(&format!("People ({cur}; not written to the JSON)"));
+    println!(
+        "{:<26} {:>7} {:>7} {:>10} {:>10} {:>5} {:>5} {:>6}  {:<26} {:>4} {:>5} {:>7} {:>7}  {}",
+        "Person", "Commits", prev.split(' ').next().unwrap_or(prev), "Added", "Removed", "Repos", "Days", "Streak", "Top repo", "Day", "Peak", "After h", "Weekend", "Active"
+    );
+    for p in people {
+        let name: String = p.name.chars().take(26).collect();
+        if p.commits == 0 {
+            println!("{name:<26} {:>7} {:>7}  (no commits this period)", 0, num(p.previous_commits));
+            continue;
+        }
+        let top: String = format!("{} ({})", p.top_repo, p.top_repo_commits).chars().take(26).collect();
+        let active = match (p.first, p.last) {
+            (Some(f), Some(l)) => format!("{} – {}", f.format("%-d %b"), l.format("%-d %b")),
+            _ => String::new(),
+        };
+        println!(
+            "{name:<26} {:>7} {:>7} {:>10} {:>10} {:>5} {:>5} {:>6}  {top:<26} {:>4} {:>5} {:>6.0}% {:>6.0}%  {active}",
+            num(p.commits), num(p.previous_commits), format!("+{}", num(p.additions)), format!("-{}", num(p.deletions)),
+            p.repos, p.active_days, p.longest_streak_days, p.busiest_weekday, format!("{:02}h", p.peak_hour), p.after_hours_pct, p.weekend_pct
+        );
+    }
 }
 
 pub fn print_repos(repos: &[Repo], skipped: &[Skipped]) {
