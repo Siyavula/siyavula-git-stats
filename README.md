@@ -28,7 +28,11 @@ Other options: `--since/--until` for a custom period, `--include`/`--exclude` wi
 - **Dates:** author dates, so rebases don't move work between years. Weekday, hour and after-hours numbers use
   the author's own time zone.
 - **Lines:** lock files, minified files, source maps, snapshots and vendored folders (`vendor/`, `node_modules/`,
-  `dist/`, `dbt_packages/`) are left out of added/removed lines. The amount left out is reported.
+  `dist/`, `dbt_packages/`) are left out of added/removed lines, as are images and fonts. So are bulk commits
+  (adding over 20,000 lines or changing over 1,000 files: imports, generated icon sets); those still count as
+  commits. Everything left out is reported.
+- **Shallow clones:** a shallow clone's cut-off commit would show the whole repo as added, so it is skipped. If the
+  clone has no history before the period, the report warns: run `git fetch --unshallow` there.
 - **People:** one person can commit under several names and emails. Their commits are joined if they share an
   email or a name, and `.mailmap` is honoured. Only counts of people are reported, never per-person numbers.
   "New contributors" means people with no commits in any analysed repo before the period started.

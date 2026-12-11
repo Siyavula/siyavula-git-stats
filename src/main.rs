@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use discover::{Repo, Skipped};
 use git::RepoLog;
 use identity::Identities;
-use stats::{Period, PeriodStats};
+use stats::{Period, PeriodStats, Rules};
 
 /// Repos left out unless named in --include: monassis-templates (template content published
 /// by the CMS, "Pushed template #N to live.") and siyavula.research.
@@ -54,6 +54,14 @@ struct Args {
     /// More path fragments to treat as generated, comma-separated (lock files, minified and vendored files already are)
     #[arg(long, value_delimiter = ',')]
     generated: Vec<String>,
+
+    /// A commit adding more lines than this is treated as a bulk import: counted as a commit, left out of line counts
+    #[arg(long, default_value_t = 20_000)]
+    bulk_lines: u64,
+
+    /// Likewise for a commit changing more files than this
+    #[arg(long, default_value_t = 1_000)]
+    bulk_files: usize,
 
     /// Run `git fetch origin` in each clone first, so origin/main is current
     #[arg(long)]
@@ -151,10 +159,23 @@ fn main() -> Result<()> {
     }
 
     eprintln!("Reading {} repos ({} to {})…", repos.len(), previous.start.date_naive(), current.end.date_naive());
+    let done = std::sync::atomic::AtomicUsize::new(0);
     let logs: Vec<(String, RepoLog)> = std::thread::scope(|s| {
         let handles: Vec<_> = repos
             .iter()
-            .map(|r| (r, s.spawn(|| git::read_repo(&r.path, &r.git_ref, previous.start, current.end))))
+            .map(|r| {
+                let done = &done;
+                let total = repos.len();
+                (r, s.spawn(move || {
+                    let log = git::read_repo(&r.path, &r.git_ref, previous.start, current.end);
+                    let n = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    match &log {
+                        Ok(l) => eprintln!("  [{n:>2}/{total}] {} ({} commits)", r.name, l.commits.len()),
+                        Err(_) => eprintln!("  [{n:>2}/{total}] {} failed", r.name),
+                    }
+                    log
+                }))
+            })
             .collect();
         handles
             .into_iter()
@@ -178,9 +199,19 @@ fn main() -> Result<()> {
         }
     }
 
-    let cur = stats::compute(&current, &logs, &ids, &args.generated);
-    let prev = stats::compute(&previous, &logs, &ids, &args.generated);
+    let rules = Rules { generated: args.generated.clone(), bulk_lines: args.bulk_lines, bulk_files: args.bulk_files };
+    let cur = stats::compute(&current, &logs, &ids, &rules);
+    let prev = stats::compute(&previous, &logs, &ids, &rules);
     report::print(&cur, &prev, &repos, &skipped);
+    for (name, log) in &logs {
+        if let (Some(since), Some(r)) = (log.shallow_since, repos.iter().find(|r| &r.name == name)) {
+            eprintln!(
+                "\nWarning: {name} is a shallow clone with no history before {}, so its numbers are incomplete. Run `git fetch --unshallow` in {} to fix.",
+                since.date_naive(),
+                r.path.display()
+            );
+        }
+    }
 
     if let Some(path) = &args.json {
         let out = JsonReport {

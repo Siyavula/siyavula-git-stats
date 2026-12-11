@@ -17,7 +17,12 @@ const GENERATED_FILES: &[&str] = &[
     "go.sum",
 ];
 
-const GENERATED_SUFFIXES: &[&str] = &[".min.js", ".min.css", ".map", ".snap", ".lock"];
+/// Machine-made files, images (including PostScript, PSTricks and SVG, which git stores as text) and fonts.
+const GENERATED_SUFFIXES: &[&str] = &[
+    ".min.js", ".min.css", ".map", ".snap", ".lock",
+    ".eps", ".ps", ".pst", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf",
+    ".woff", ".woff2", ".ttf", ".otf",
+];
 
 /// Directories holding vendored, built or third-party code.
 const GENERATED_DIRS: &[&str] = &[
@@ -75,6 +80,7 @@ pub fn is_bot(name: &str, email: &str, subject: &str) -> bool {
         "update targetrevision",
         "update kustomization for image",
         "reset preview tags",
+        "commit by gitadd command", // screenshot_diff baseline uploads
     ];
     if CI_SUBJECTS.iter().any(|s| subject.contains(s)) {
         return true;
@@ -156,6 +162,8 @@ mod tests {
         assert!(is_generated("vendor/lib.py", &none));
         assert!(!is_generated("src/vendor.py", &none));
         assert!(!is_generated("src/app.py", &none));
+        assert!(is_generated("images/organic/benzene.eps", &none));
+        assert!(is_generated("screenshot_diff/home.webp", &none));
         assert!(is_generated("static/gen/x.css", &["static/gen/".to_string()]));
     }
 
@@ -169,6 +177,7 @@ mod tests {
         assert!(is_bot("Jane Doe", "jane@example.com", "Tag images [skip ci]"));
         assert!(is_bot("Jane Doe", "jane@example.com", "chore: Formatting  [emas-theme 1a2b3c4d]"));
         assert!(is_bot("Jane Doe", "", "anything"));
+        assert!(is_bot("Jane Doe", "jane@example.com", "commit by gitadd command"));
 
         assert!(!is_bot("Ann Abbott", "ann@example.com", "feat: add login"));
         assert!(!is_bot("Jane Doe", "jane@example.com", "fix: robot arm [siyavula.portal]"));

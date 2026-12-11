@@ -26,6 +26,8 @@ pub struct Repo {
     pub git_ref: String,
     #[serde(skip)]
     tip_time: i64,
+    /// A shallow clone: history before its cut-off is missing.
+    pub shallow: bool,
     /// Every clone of this repo that was found.
     pub clones: Vec<PathBuf>,
 }
@@ -68,6 +70,7 @@ pub fn group_repos(clones: &[PathBuf], org: &str) -> Result<(Vec<Repo>, Vec<Skip
             skip(dir, "no main or master branch".into());
             continue;
         };
+        let shallow = git_out(dir, &["rev-parse", "--is-shallow-repository"]).is_ok_and(|s| s == "true");
         let full_name = format!("{owner}/{name}");
         let repo = repos.entry(full_name.to_lowercase()).or_insert_with(|| Repo {
             name: name.clone(),
@@ -76,10 +79,13 @@ pub fn group_repos(clones: &[PathBuf], org: &str) -> Result<(Vec<Repo>, Vec<Skip
             branch: String::new(),
             git_ref: String::new(),
             tip_time: i64::MIN,
+            shallow: true,
             clones: Vec::new(),
         });
         repo.clones.push(dir.clone());
-        if tip_time > repo.tip_time {
+        // A full clone beats a shallow one; then the newest wins.
+        if (!shallow, tip_time) > (!repo.shallow, repo.tip_time) {
+            repo.shallow = shallow;
             repo.path = dir.clone();
             repo.branch = git_ref.trim_start_matches("refs/remotes/").trim_start_matches("refs/heads/").to_string();
             repo.git_ref = git_ref;

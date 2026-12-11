@@ -58,11 +58,10 @@ pub fn print(cur: &PeriodStats, prev: &PeriodStats, repos: &[Repo], skipped: &[S
     let share = |label: &str, c: f64, p: f64| println!("{label:<26} {:>w$} {:>w$} {:>9}", format!("{c:.1}%"), format!("{p:.1}%"), format!("{:+.1}pt", c - p));
     share("Weekend commits", cur.weekend_pct, prev.weekend_pct);
     share("After-hours commits", cur.after_hours_pct, prev.after_hours_pct);
-    println!(
-        "\nNot counted: {} automated commits (CI, releases, image bumps, bots, copies from other repos), {} lines in lock files and generated or vendored files.",
-        num(cur.automated_commits_skipped),
-        num(cur.generated_lines_skipped)
-    );
+    println!("\nNot counted:");
+    println!("  {} automated commits (CI, releases, image bumps, bots, copies from other repos)", num(cur.automated_commits_skipped));
+    println!("  {} lines in lock files, generated, vendored and image files", num(cur.generated_lines_skipped));
+    println!("  {} lines in {} bulk commits (over --bulk-lines or --bulk-files); the commits themselves do count", num(cur.bulk_lines_skipped), cur.bulk_commits.len());
 
     heading("Highlights");
     if let Some(d) = &cur.busiest_day {
@@ -120,6 +119,14 @@ pub fn print(cur: &PeriodStats, prev: &PeriodStats, repos: &[Repo], skipped: &[S
     for c in &cur.biggest_commits {
         let subject: String = c.subject.chars().take(70).collect();
         println!("{:>9} {:>9}  {} {} {}  {}", format!("+{}", num(c.additions)), format!("-{}", num(c.deletions)), c.date, c.repo, c.hash, subject);
+    }
+
+    if !cur.bulk_commits.is_empty() {
+        heading("Bulk commits (lines not counted)");
+        for c in &cur.bulk_commits {
+            let subject: String = c.subject.chars().take(70).collect();
+            println!("{:>10} {:>9}  {} {} {}  {}", format!("+{}", num(c.additions)), format!("-{}", num(c.deletions)), c.date, c.repo, c.hash, subject);
+        }
     }
 
     print_repos(repos, skipped);

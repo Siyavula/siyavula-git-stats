@@ -26,6 +26,8 @@ pub struct FileChange {
     pub path: String,
     pub additions: u64,
     pub deletions: u64,
+    /// git showed "-" for the line counts.
+    pub binary: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +54,8 @@ pub struct RepoLog {
     pub commits: Vec<Commit>,
     /// (name, email) of every human who authored a commit before `from`.
     pub earlier_authors: Vec<(String, String)>,
+    /// Set when the clone is shallow and has no history before `from`: the date its history starts.
+    pub shallow_since: Option<DateTime<FixedOffset>>,
 }
 
 // Fields are split by \x1f and each commit starts with \x1e, so no subject or name can break parsing.
@@ -71,8 +75,14 @@ pub fn read_repo(dir: &Path, git_ref: &str, from: DateTime<Utc>, to: DateTime<Ut
         ],
     )?;
 
+    let boundary = shallow_boundary(dir);
     let mut log = RepoLog::default();
     for commit in parse_log(&out) {
+        // A shallow clone's cut-off commits have no parent to diff against, so git shows them adding the whole tree.
+        if boundary.contains(&commit.hash) {
+            log.shallow_since = log.shallow_since.max(Some(commit.time));
+            continue;
+        }
         let t = commit.time.with_timezone(&Utc);
         if t < from {
             if !commit.is_bot() {
@@ -93,9 +103,20 @@ pub fn read_repo(dir: &Path, git_ref: &str, from: DateTime<Utc>, to: DateTime<Ut
             log.earlier_authors.push((name.to_string(), email.to_string()));
         }
     }
+    // Only warn if the cut-off leaves the period without history; a cut-off on a side branch is harmless.
+    if log.shallow_since.is_some() && !git_out(dir, &["rev-list", "-1", &before, git_ref, "--"])?.is_empty() {
+        log.shallow_since = None;
+    }
     log.earlier_authors.sort();
     log.earlier_authors.dedup();
     Ok(log)
+}
+
+/// The commits a shallow clone was cut off at (empty for a full clone).
+fn shallow_boundary(dir: &Path) -> Vec<String> {
+    let Ok(path) = git_out(dir, &["rev-parse", "--git-path", "shallow"]) else { return Vec::new() };
+    let path = dir.join(path); // --git-path may be relative to dir
+    std::fs::read_to_string(path).map(|s| s.lines().map(str::to_string).collect()).unwrap_or_default()
 }
 
 pub fn parse_log(out: &str) -> Vec<Commit> {
@@ -124,6 +145,7 @@ fn parse_numstat(line: &str) -> Option<FileChange> {
         path: rename_target(path),
         additions: additions.parse().unwrap_or(0),
         deletions: deletions.parse().unwrap_or(0),
+        binary: additions == "-",
     })
 }
 
@@ -164,8 +186,9 @@ mod tests {
         assert_eq!(commits[0].name, "Jane | Doe");
         assert_eq!(commits[0].subject, "feat: a|b");
         assert_eq!(commits[0].files.len(), 2);
-        assert_eq!(commits[0].files[0], FileChange { path: "src/a.rs".into(), additions: 10, deletions: 2 });
+        assert_eq!(commits[0].files[0], FileChange { path: "src/a.rs".into(), additions: 10, deletions: 2, binary: false });
         assert_eq!(commits[0].files[1].additions, 0);
+        assert!(commits[0].files[1].binary);
         assert_eq!(commits[0].time.format("%H").to_string(), "22");
         assert!(commits[1].files.is_empty());
     }

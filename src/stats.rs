@@ -36,6 +36,9 @@ pub struct PeriodStats {
     pub net_lines: i64,
     /// Lines in lock files, minified, vendored and other generated files: left out of additions/deletions.
     pub generated_lines_skipped: u64,
+    /// Commits over the bulk limits (imports, dumps, generated code): counted as commits, but not in lines or files.
+    pub bulk_commits: Vec<CommitRow>,
+    pub bulk_lines_skipped: u64,
     /// File changes summed over commits.
     pub files_changed: u64,
     /// Distinct files touched.
@@ -119,7 +122,16 @@ pub struct CommitRow {
 const WEEKDAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const TOP_N: usize = 10;
 
-pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, extra_generated: &[String]) -> PeriodStats {
+pub struct Rules {
+    /// Extra path fragments that count as generated.
+    pub generated: Vec<String>,
+    /// A commit adding more lines than this is a bulk import.
+    pub bulk_lines: u64,
+    /// So is a commit changing more files than this.
+    pub bulk_files: usize,
+}
+
+pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, rules: &Rules) -> PeriodStats {
     let mut s = PeriodStats {
         label: period.label.clone(),
         start: period.start.to_rfc3339(),
@@ -163,26 +175,38 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, e
             contributors.insert(person);
             repo_people.insert(person);
 
-            let (mut add, mut del) = (0, 0);
-            for f in &c.files {
-                if is_generated(&f.path, extra_generated) {
-                    s.generated_lines_skipped += f.additions + f.deletions;
-                    continue;
+            let local = c.time;
+            let (written, generated): (Vec<_>, Vec<_>) = c.files.iter().partition(|f| !f.binary && !is_generated(&f.path, &rules.generated));
+            s.generated_lines_skipped += generated.iter().map(|f| f.additions + f.deletions).sum::<u64>();
+            let mut add: u64 = written.iter().map(|f| f.additions).sum();
+            let mut del: u64 = written.iter().map(|f| f.deletions).sum();
+            let row = CommitRow {
+                repo: repo_name.clone(),
+                hash: c.hash.chars().take(10).collect(),
+                date: local.date_naive(),
+                subject: c.subject.clone(),
+                additions: add,
+                deletions: del,
+            };
+            if add > rules.bulk_lines || written.len() > rules.bulk_files {
+                s.bulk_lines_skipped += add + del;
+                s.bulk_commits.push(row);
+                (add, del) = (0, 0);
+            } else {
+                for f in written {
+                    r.files_changed += 1;
+                    let file = files.entry(&f.path).or_insert_with(|| FileRow { repo: repo_name.clone(), path: f.path.clone(), ..Default::default() });
+                    file.changes += 1;
+                    file.additions += f.additions;
+                    file.deletions += f.deletions;
                 }
-                add += f.additions;
-                del += f.deletions;
-                r.files_changed += 1;
-                let row = files.entry(&f.path).or_insert_with(|| FileRow { repo: repo_name.clone(), path: f.path.clone(), ..Default::default() });
-                row.changes += 1;
-                row.additions += f.additions;
-                row.deletions += f.deletions;
+                sizes.push(add + del);
+                all_commits.push(row);
             }
             r.commits += 1;
             r.additions += add;
             r.deletions += del;
-            sizes.push(add + del);
 
-            let local = c.time;
             let weekday = local.weekday().num_days_from_monday() as usize;
             let hour = local.hour();
             s.weekday_hour[weekday][hour as usize] += 1;
@@ -194,14 +218,6 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, e
             month.additions += add;
             month.deletions += del;
             *s.commit_types.entry(commit_type(&c.subject).to_string()).or_default() += 1;
-            all_commits.push(CommitRow {
-                repo: repo_name.clone(),
-                hash: c.hash.chars().take(10).collect(),
-                date: local.date_naive(),
-                subject: c.subject.clone(),
-                additions: add,
-                deletions: del,
-            });
         }
 
         if r.commits == 0 {
@@ -228,10 +244,13 @@ pub fn compute(period: &Period, repos: &[(String, RepoLog)], ids: &Identities, e
     s.contributors = contributors.len() as u64;
     s.new_contributors = contributors.difference(&earlier).count() as u64;
 
-    if s.commits > 0 {
-        s.avg_lines_per_commit = (s.additions + s.deletions) / s.commits;
+    if !sizes.is_empty() {
+        s.avg_lines_per_commit = (s.additions + s.deletions) / sizes.len() as u64;
         sizes.sort_unstable();
         s.median_lines_per_commit = sizes[sizes.len() / 2];
+    }
+    s.bulk_commits.sort_by_key(|c| std::cmp::Reverse(c.additions));
+    if s.commits > 0 {
         s.weekend_pct = pct(weekend, s.commits);
         s.after_hours_pct = pct(after_hours, s.commits);
     }
@@ -307,7 +326,7 @@ mod tests {
             email: email.into(),
             time: DateTime::parse_from_rfc3339(time).unwrap(),
             subject: subject.into(),
-            files: files.iter().map(|(p, a, d)| FileChange { path: p.to_string(), additions: *a, deletions: *d }).collect(),
+            files: files.iter().map(|(p, a, d)| FileChange { path: p.to_string(), additions: *a, deletions: *d, binary: false }).collect(),
         }
     }
 
@@ -319,9 +338,11 @@ mod tests {
                 commit("Old Timer", "old@x.org", "2026-01-05T10:00:00+02:00", "feat: a", &[("a.py", 10, 2), ("package-lock.json", 900, 0)]),
                 commit("Old Timer", "old@x.org", "2026-01-06T21:00:00+02:00", "fix: b", &[("a.py", 1, 1)]),
                 commit("New Person", "new@x.org", "2026-01-10T09:00:00Z", "docs: c", &[("README.md", 3, 0)]),
+                commit("New Person", "new@x.org", "2026-01-12T09:00:00Z", "feat: import", &[("data.py", 500, 0)]),
                 commit("Jane", "j@x.org", "2026-01-11T09:00:00Z", "chore(release): 1.0.0 [skip ci]", &[("CHANGELOG.md", 50, 0)]),
             ],
             earlier_authors: vec![],
+            shallow_since: None,
         };
         let repos = vec![("portal".to_string(), log)];
         let mut ids = Identities::default();
@@ -333,23 +354,26 @@ mod tests {
             start: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
             end: Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap(),
         };
-        let s = compute(&period, &repos, &ids, &[]);
-        assert_eq!(s.commits, 3);
+        let s = compute(&period, &repos, &ids, &Rules { generated: vec![], bulk_lines: 100, bulk_files: 1000 });
+        assert_eq!(s.commits, 4);
+        assert_eq!(s.bulk_commits.len(), 1);
+        assert_eq!(s.bulk_lines_skipped, 500);
+        assert_eq!(s.median_lines_per_commit, 3);
         assert_eq!((s.additions, s.deletions), (14, 3));
         assert_eq!(s.generated_lines_skipped, 900);
         assert_eq!(s.contributors, 2);
         assert_eq!(s.new_contributors, 1);
         assert_eq!(s.releases, 1);
         assert_eq!(s.automated_commits_skipped, 1);
-        assert_eq!(s.active_days, 3);
+        assert_eq!(s.active_days, 4);
         assert_eq!(s.longest_streak_days, 2);
         assert_eq!(s.monthly.len(), 2);
         assert_eq!(s.monthly[1].commits, 0);
-        assert_eq!(s.weekend_pct, 33.3); // 2026-01-10 is a Saturday
-        assert_eq!(s.after_hours_pct, 33.3);
+        assert_eq!(s.weekend_pct, 25.0); // 2026-01-10 is a Saturday
+        assert_eq!(s.after_hours_pct, 25.0);
         assert_eq!(s.top_files[0].path, "a.py");
         assert_eq!(s.top_files[0].changes, 2);
         assert_eq!(s.biggest_commits[0].subject, "feat: a");
-        assert_eq!(s.commit_types["feat"], 1);
+        assert_eq!(s.commit_types["feat"], 2);
     }
 }
